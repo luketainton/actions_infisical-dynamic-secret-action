@@ -1,0 +1,116 @@
+'use strict';
+
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+
+function input(name, { required = false, fallback = '' } = {}) {
+  const value = process.env[`INPUT_${name.toUpperCase().replace(/-/g, '_')}`] ?? fallback;
+  const trimmed = value.trim();
+  if (required && !trimmed) throw new Error(`Required input is missing: ${name}`);
+  return trimmed;
+}
+
+async function postJson(url, body, accessToken) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(`Infisical returned a non-JSON response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) {
+    throw new Error(`Infisical request failed (HTTP ${response.status}). Check the machine identity, project access, and dynamic secret configuration.`);
+  }
+  return result;
+}
+
+function mask(value) {
+  const escaped = value.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  process.stdout.write(`::add-mask::${escaped}\n`);
+}
+
+function appendEnv(name, value) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error(`Infisical returned an invalid environment variable name: ${name}`);
+  }
+  if (name.startsWith('GITHUB_') || name === 'RUNNER_DEBUG' || name === 'NODE_OPTIONS') {
+    throw new Error(`Refusing to overwrite reserved runner environment variable: ${name}`);
+  }
+  const delimiter = `INFISICAL_${crypto.randomUUID().replace(/-/g, '')}`;
+  const envPath = process.env.GITHUB_ENV;
+  if (!envPath) throw new Error('GITHUB_ENV is unavailable; set export-env to false when running outside a workflow.');
+  fs.appendFileSync(envPath, `${name}<<${delimiter}\n${value}\n${delimiter}\n`, { mode: 0o600 });
+}
+
+function writeOutput(name, value) {
+  const outputPath = process.env.GITHUB_OUTPUT;
+  if (!outputPath) return;
+  const delimiter = `INFISICAL_${crypto.randomUUID().replace(/-/g, '')}`;
+  fs.appendFileSync(outputPath, `${name}<<${delimiter}\n${value}\n${delimiter}\n`, { mode: 0o600 });
+}
+
+async function main() {
+  const domain = input('domain', { fallback: 'https://app.infisical.com' }).replace(/\/+$/, '');
+  const clientId = input('client-id', { required: true });
+  const clientSecret = input('client-secret', { required: true });
+  const projectSlug = input('project-slug', { required: true });
+  const envSlug = input('env-slug', { required: true });
+  const dynamicSecretName = input('dynamic-secret-name', { required: true });
+  const secretPath = input('secret-path', { fallback: '/' });
+
+  const auth = await postJson(`${domain}/api/v1/auth/universal-auth/login`, {
+    clientId,
+    clientSecret,
+  });
+  if (typeof auth.accessToken !== 'string' || !auth.accessToken) {
+    throw new Error('Infisical authentication succeeded without returning an access token.');
+  }
+  mask(auth.accessToken);
+
+  const leaseRequest = {
+    dynamicSecretName,
+    projectSlug,
+    environmentSlug: envSlug,
+    path: secretPath,
+  };
+  const ttl = input('ttl');
+  if (ttl) leaseRequest.ttl = ttl;
+
+  const response = await postJson(`${domain}/api/v1/dynamic-secrets/leases`, leaseRequest, auth.accessToken);
+  const credentials = response.data;
+  if (!credentials || typeof credentials !== 'object' || Array.isArray(credentials)) {
+    throw new Error('Infisical created a lease but returned no credential fields.');
+  }
+
+  const exportEnv = input('export-env', { fallback: 'true' }).toLowerCase() === 'true';
+  const entries = Object.entries(credentials);
+  if (entries.length === 0) throw new Error('Infisical returned an empty credential set.');
+  for (const [name, rawValue] of entries) {
+    if (typeof rawValue !== 'string' && typeof rawValue !== 'number' && typeof rawValue !== 'boolean') {
+      throw new Error(`Infisical returned a non-scalar value for credential ${name}.`);
+    }
+    const value = String(rawValue);
+    mask(value);
+    if (exportEnv) appendEnv(name, value);
+  }
+
+  const leaseId = response.lease?.id ?? response.leaseId;
+  const expiresAt = response.lease?.expireAt ?? response.expireAt;
+  if (leaseId) writeOutput('lease-id', String(leaseId));
+  if (expiresAt) writeOutput('expires-at', String(expiresAt));
+  process.stdout.write(`Infisical lease created; exported ${entries.length} credential field(s).\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = 1;
+});
