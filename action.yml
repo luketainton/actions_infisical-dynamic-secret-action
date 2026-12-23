@@ -1,0 +1,42 @@
+name: Infisical Dynamic Secret
+description: Create a short-lived Infisical dynamic secret lease and export its credentials.
+author: Luke Tainton
+inputs:
+  client-id:
+    description: Infisical Universal Auth machine identity client ID.
+    required: true
+  client-secret:
+    description: Infisical Universal Auth machine identity client secret.
+    required: true
+  project-slug:
+    description: Infisical project slug containing the dynamic secret.
+    required: true
+  env-slug:
+    description: Infisical environment slug containing the dynamic secret.
+    required: true
+  dynamic-secret-name:
+    description: Name of the dynamic secret to lease, for example github-app.
+    required: true
+  secret-path:
+    description: Infisical folder path containing the dynamic secret.
+    required: false
+    default: /
+  domain:
+    description: Infisical instance URL.
+    required: false
+    default: https://app.infisical.com
+  ttl:
+    description: Optional lease duration, for example 15m. Omit to use the dynamic secret default.
+    required: false
+  export-env:
+    description: Export returned credential fields to later steps through GITHUB_ENV.
+    required: false
+    default: 'true'
+outputs:
+  lease-id:
+    description: ID of the created lease.
+  expires-at:
+    description: Lease expiration timestamp.
+runs:
+  using: node24
+  main: src/index.js
