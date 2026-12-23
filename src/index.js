@@ -4,7 +4,9 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 function input(name, { required = false, fallback = '' } = {}) {
-  const value = process.env[`INPUT_${name.toUpperCase().replace(/-/g, '_')}`] ?? fallback;
+  const upperName = name.toUpperCase();
+  const value = process.env[`INPUT_${upperName}`] ??
+    process.env[`INPUT_${upperName.replace(/-/g, '_')}`] ?? fallback;
   const trimmed = value.trim();
   if (required && !trimmed) throw new Error(`Required input is missing: ${name}`);
   return trimmed;
