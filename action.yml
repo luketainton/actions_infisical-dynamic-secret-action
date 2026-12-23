@@ -3,11 +3,11 @@ description: Create a short-lived Infisical dynamic secret lease and export its 
 author: Luke Tainton
 inputs:
   client-id:
-    description: Infisical Universal Auth machine identity client ID.
-    required: true
+    description: Infisical Universal Auth machine identity client ID. Prefer passing INFISICAL_CLIENT_ID through the step env; this input is also supported.
+    required: false
   client-secret:
-    description: Infisical Universal Auth machine identity client secret.
-    required: true
+    description: Infisical Universal Auth machine identity client secret. Prefer passing INFISICAL_CLIENT_SECRET through the step env; this input is also supported.
+    required: false
   project-slug:
     description: Infisical project slug containing the dynamic secret.
     required: true
