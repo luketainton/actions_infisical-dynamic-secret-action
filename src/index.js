@@ -30,7 +30,9 @@ async function postJson(url, body, accessToken) {
     throw new Error(`Infisical returned a non-JSON response (HTTP ${response.status}).`);
   }
   if (!response.ok) {
-    throw new Error(`Infisical request failed (HTTP ${response.status}). Check the machine identity, project access, and dynamic secret configuration.`);
+    const detail = typeof result.message === 'string' ? result.message :
+      typeof result.error === 'string' ? result.error : 'no error message returned';
+    throw new Error(`Infisical POST ${new URL(url).pathname} failed (HTTP ${response.status}): ${detail}`);
   }
   return result;
 }
