@@ -42,6 +42,16 @@ function mask(value) {
   process.stdout.write(`::add-mask::${escaped}\n`);
 }
 
+function maskCredential(value) {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    mask(String(value));
+  } else if (Array.isArray(value)) {
+    for (const item of value) maskCredential(item);
+  } else if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) maskCredential(item);
+  }
+}
+
 function appendEnv(name, value) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
     throw new Error(`Infisical returned an invalid environment variable name: ${name}`);
@@ -101,10 +111,11 @@ async function main() {
   const entries = Object.entries(credentials);
   if (entries.length === 0) throw new Error('Infisical returned an empty credential set.');
   for (const [name, rawValue] of entries) {
-    if (typeof rawValue !== 'string' && typeof rawValue !== 'number' && typeof rawValue !== 'boolean') {
-      throw new Error(`Infisical returned a non-scalar value for credential ${name}.`);
-    }
-    const value = String(rawValue);
+    const value = typeof rawValue === 'string' || typeof rawValue === 'number' || typeof rawValue === 'boolean'
+      ? String(rawValue)
+      : JSON.stringify(rawValue);
+    if (value === undefined) throw new Error(`Infisical returned an unsupported value for credential ${name}.`);
+    maskCredential(rawValue);
     mask(value);
     if (exportEnv) appendEnv(name, value);
   }
