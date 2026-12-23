@@ -60,8 +60,10 @@ function writeOutput(name, value) {
 
 async function main() {
   const domain = input('domain', { fallback: 'https://app.infisical.com' }).replace(/\/+$/, '');
-  const clientId = input('client-id', { required: true });
-  const clientSecret = input('client-secret', { required: true });
+  const clientId = (process.env.INFISICAL_CLIENT_ID || input('client-id')).trim();
+  const clientSecret = (process.env.INFISICAL_CLIENT_SECRET || input('client-secret')).trim();
+  if (!clientId) throw new Error('Supply INFISICAL_CLIENT_ID through env or the client-id input.');
+  if (!clientSecret) throw new Error('Supply INFISICAL_CLIENT_SECRET through env or the client-secret input.');
   const projectSlug = input('project-slug', { required: true });
   const envSlug = input('env-slug', { required: true });
   const dynamicSecretName = input('dynamic-secret-name', { required: true });
