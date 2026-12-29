@@ -12,15 +12,16 @@ function input(name, { required = false, fallback = '' } = {}) {
   return trimmed;
 }
 
-async function postJson(url, body, accessToken) {
+async function postJson(url, body, accessToken, { form = false, redactError = false } = {}) {
   const response = await fetch(url, {
     method: 'POST',
     headers: {
       accept: 'application/json',
-      'content-type': 'application/json',
+      'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
       ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
     },
-    body: JSON.stringify(body),
+    body: form ? new URLSearchParams(body) : JSON.stringify(body),
+    ...(form ? { redirect: 'error' } : {}),
   });
 
   let result;
@@ -30,8 +31,9 @@ async function postJson(url, body, accessToken) {
     throw new Error(`Infisical returned a non-JSON response (HTTP ${response.status}).`);
   }
   if (!response.ok) {
-    const detail = typeof result.message === 'string' ? result.message :
-      typeof result.error === 'string' ? result.error : 'no error message returned';
+    const detail = redactError ? 'authentication request rejected' :
+      typeof result?.message === 'string' ? result.message :
+        typeof result?.error === 'string' ? result.error : 'no error message returned';
     throw new Error(`Infisical POST ${new URL(url).pathname} failed (HTTP ${response.status}): ${detail}`);
   }
   return result;
@@ -72,22 +74,61 @@ function writeOutput(name, value) {
   fs.appendFileSync(outputPath, `${name}<<${delimiter}\n${value}\n${delimiter}\n`, { mode: 0o600 });
 }
 
+async function authenticate(domain) {
+  const method = input('method', { fallback: 'universal' }).toLowerCase();
+  if (method === 'universal') {
+    const clientId = (process.env.INFISICAL_CLIENT_ID || input('client-id')).trim();
+    const clientSecret = (process.env.INFISICAL_CLIENT_SECRET || input('client-secret')).trim();
+    if (!clientId) throw new Error('Supply INFISICAL_CLIENT_ID through env or the client-id input.');
+    if (!clientSecret) throw new Error('Supply INFISICAL_CLIENT_SECRET through env or the client-secret input.');
+    return postJson(`${domain}/api/v1/auth/universal-auth/login`, { clientId, clientSecret });
+  }
+  if (method !== 'oidc') throw new Error('method must be universal or oidc.');
+  const identityId = input('identity-id', { required: true });
+  const audience = input('oidc-audience', { required: true });
+  const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!requestUrl || !requestToken) {
+    throw new Error('Actions OIDC token endpoint is unavailable; grant id-token: write.');
+  }
+
+  const tokenUrl = new URL(requestUrl);
+  if (!['https:', 'http:'].includes(tokenUrl.protocol)) {
+    throw new Error('Actions OIDC token endpoint must use HTTP or HTTPS.');
+  }
+  tokenUrl.searchParams.set('audience', audience);
+  mask(requestToken);
+  const response = await fetch(tokenUrl, {
+    method: 'GET',
+    headers: { accept: 'application/json', authorization: `Bearer ${requestToken}` },
+    redirect: 'error',
+  });
+  if (!response.ok) throw new Error(`Actions OIDC token request failed (HTTP ${response.status}).`);
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error('Actions OIDC token endpoint returned an invalid JSON response.');
+  }
+  if (typeof result?.value !== 'string' || !result.value) {
+    throw new Error('Actions OIDC token endpoint returned no token.');
+  }
+  mask(result.value);
+  return postJson(`${domain}/api/v1/auth/oidc-auth/login`, {
+    identityId,
+    jwt: result.value,
+  }, undefined, { form: true, redactError: true });
+}
+
 async function main() {
   const domain = input('domain', { fallback: 'https://app.infisical.com' }).replace(/\/+$/, '');
-  const clientId = (process.env.INFISICAL_CLIENT_ID || input('client-id')).trim();
-  const clientSecret = (process.env.INFISICAL_CLIENT_SECRET || input('client-secret')).trim();
-  if (!clientId) throw new Error('Supply INFISICAL_CLIENT_ID through env or the client-id input.');
-  if (!clientSecret) throw new Error('Supply INFISICAL_CLIENT_SECRET through env or the client-secret input.');
   const projectSlug = input('project-slug', { required: true });
   const envSlug = input('env-slug', { required: true });
   const dynamicSecretName = input('dynamic-secret-name', { required: true });
   const secretPath = input('secret-path', { fallback: '/' });
 
-  const auth = await postJson(`${domain}/api/v1/auth/universal-auth/login`, {
-    clientId,
-    clientSecret,
-  });
-  if (typeof auth.accessToken !== 'string' || !auth.accessToken) {
+  const auth = await authenticate(domain);
+  if (typeof auth?.accessToken !== 'string' || !auth.accessToken) {
     throw new Error('Infisical authentication succeeded without returning an access token.');
   }
   mask(auth.accessToken);
