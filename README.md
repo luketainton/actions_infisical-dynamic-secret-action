@@ -4,6 +4,34 @@ Creates a short-lived lease for an Infisical dynamic secret and exports the retu
 
 ## Usage
 
+### OIDC (recommended)
+
+Grant `id-token: write` to the calling job and use an Infisical machine identity configured for OIDC. Configure the identity to trust only your intended issuer, audience, repository/branch subject and workflow; grant only the permission needed to create the specific dynamic secret lease. Store the machine identity UUID in a repository Actions variable, not a client secret.
+
+```yaml
+jobs:
+  lease:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Lease GitHub App token
+        uses: https://git.tainton.uk/actions/infisical-dynamic-secret-action@<reviewed-commit>
+        with:
+          method: oidc
+          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+          oidc-audience: https://git.tainton.uk/owner/repository
+          project-slug: homelab
+          env-slug: repos-infra-renovate-config
+          dynamic-secret-name: github-app
+          domain: https://secrets.tainton.uk
+```
+
+The audience must match the identity's allowed audience. The action obtains a short-lived token from the Actions runtime and exchanges it for an Infisical access token. It does not fall back to Universal Auth if OIDC fails.
+
+### Universal Auth (backwards compatible)
+
 ```yaml
 - name: Lease GitHub App token
   uses: https://git.tainton.uk/actions/infisical-dynamic-secret-action@v1.0.1
@@ -32,6 +60,9 @@ The action masks the Infisical access token and each returned credential. It doe
 
 | Input | Required | Description |
 | --- | --- | --- |
+| `method` | No | `universal` (default) or `oidc`. |
+| `identity-id` | OIDC only | Infisical machine identity UUID. |
+| `oidc-audience` | OIDC only | Audience to request from the Actions OIDC provider. |
 | `client-id` | No | Infisical Universal Auth client ID. Prefer the `INFISICAL_CLIENT_ID` step environment variable. |
 | `client-secret` | No | Infisical Universal Auth client secret. Prefer the `INFISICAL_CLIENT_SECRET` step environment variable. |
 | `project-slug` | Yes | Project containing the dynamic secret. |
@@ -48,3 +79,7 @@ The action masks the Infisical access token and each returned credential. It doe
 | --- | --- |
 | `lease-id` | ID returned for the lease. |
 | `expires-at` | Lease expiration timestamp. |
+
+## Tests
+
+Run `node --test test/action.test.js` for offline authentication and lease contract tests.
